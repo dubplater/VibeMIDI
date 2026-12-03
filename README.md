@@ -1,0 +1,46 @@
+<img src="icon.png" width="96" align="right" alt="">
+
+# VibeMIDI
+
+Play [Vibe Studio](https://www.roblox.com/games/109136047174472) on Roblox with a real MIDI keyboard.
+
+VibeMIDI listens to your MIDI keyboard and presses the matching computer keys for you, using the layout the game's piano reads. Its window lights up the keys you play.
+
+![The VibeMIDI window](screenshot.png)
+
+## Use it
+
+1. Download [VibeMIDI.exe](https://github.com/dubplater/VibeMIDI/raw/main/VibeMIDI.exe).
+2. Plug in your MIDI keyboard and switch it on.
+3. Run `VibeMIDI.exe`. Its window shows your keyboard's name.
+4. Open Vibe Studio, sit down at any instrument, and play.
+
+## What goes through
+
+- All 88 keys (notes outside that range are moved in by octaves)
+- How hard you hit the keys (32 steps)
+- Sustain, sostenuto and soft pedals
+- Pitch bend and modulation wheels (these act on the Poly Synth sound)
+
+## Good to know
+
+- Keys are only sent while the Roblox window is in front.
+- Only play while you are sitting at an instrument. If the chat box is open, your notes get typed into it.
+- Windows only. Nothing to install; close the window to stop.
+- The app is not signed, so Windows may show "Windows protected your PC" the first time. Choose **More info**, then **Run anyway**.
+- "another program is using it" next to your keyboard means a DAW or another app has it open.
+
+## Build it yourself
+
+Needs [Go](https://go.dev/dl/) 1.21 or newer. No other dependencies.
+
+```
+go test ./...
+GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H windowsgui" -o VibeMIDI.exe .
+```
+
+`rsrc_windows_amd64.syso` holds the icon; `python mkres.py` rebuilds it from `VibeMIDI.ico`. `python gen_assets.py` rebuilds the baked font (Poppins, SIL Open Font License) and icon in `assets/`.
+
+## How it works
+
+`mapping.go` turns MIDI messages into key presses, `main_windows.go` reads MIDI devices and sends the keys, and `ui.go` draws the window (`window_windows.go` puts it on screen). Notes, velocity and sustain use the [MidiToQwerty](https://github.com/ArijanJ/miditoqwerty) layout. The wheels use plain keys that Vibe Studio reads: `]` `[` `\` for pitch bend and `=` `-` `;` for modulation. The details are at the top of `mapping.go`.
