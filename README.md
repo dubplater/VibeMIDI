@@ -21,8 +21,10 @@ VibeMIDI listens to your MIDI keyboard and presses the matching computer keys fo
 
 1. Download [VibeMIDI-mac.zip](https://github.com/dubplater/VibeMIDI/raw/main/VibeMIDI-mac.zip) and unzip it.
 2. Move `VibeMIDI.app` into your **Applications** folder and open it from there. The app is not signed, so macOS blocks it the first time: open **System Settings > Privacy & Security** and choose **Open Anyway**.
-3. macOS asks to let VibeMIDI control your computer. Switch VibeMIDI on under **Privacy & Security > Accessibility**. Without this, macOS drops the key presses. If you switched it on while VibeMIDI was open, quit and reopen it. The window tells you when the keys are blocked.
+3. macOS asks to let VibeMIDI control your computer; it needs that to press keys for you. If the VibeMIDI window says **Keys blocked: click here to allow VibeMIDI**, click it: the right settings page opens, and you switch VibeMIDI on there. The message goes away by itself once it is allowed.
 4. Plug in your MIDI keyboard, open Vibe Studio, sit down at any instrument, and play.
+
+If the window says **Sending to Roblox** but no notes play, open the **VibeMIDI** menu at the top of the screen and tick **Send Keys Directly to Roblox**. It is remembered for next time.
 
 The Mac version is brand new. If something doesn't work, tell us in the Discord.
 

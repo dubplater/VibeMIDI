@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync/atomic"
 	"time"
 	"unsafe"
 
@@ -34,6 +35,7 @@ var (
 	cgEventCreateKeyboardEvent func(source uintptr, key uint16, down bool) uintptr
 	cgEventSetFlags            func(event uintptr, flags uint64)
 	cgEventPost                func(tap uint32, event uintptr)
+	cgEventPostToPid           func(pid int32, event uintptr)
 
 	axIsProcessTrustedWithOptions func(options uintptr) bool
 	axIsProcessTrusted            func() bool
@@ -98,6 +100,7 @@ func init() {
 	purego.RegisterLibFunc(&cgEventCreateKeyboardEvent, coreGraphics, "CGEventCreateKeyboardEvent")
 	purego.RegisterLibFunc(&cgEventSetFlags, coreGraphics, "CGEventSetFlags")
 	purego.RegisterLibFunc(&cgEventPost, coreGraphics, "CGEventPost")
+	purego.RegisterLibFunc(&cgEventPostToPid, coreGraphics, "CGEventPostToPid")
 	registerDrawing(coreGraphics)
 
 	purego.RegisterLibFunc(&axIsProcessTrustedWithOptions, applicationServices, "AXIsProcessTrustedWithOptions")
@@ -146,17 +149,28 @@ const (
 var heldFlags uint64  // the modifiers we are holding down right now
 var keySource uintptr // made on first use: an event source in the hardware keyboard's own state
 
+const (
+	warnAllow = "Keys blocked: click here to allow VibeMIDI"
+	warnMove  = "Move VibeMIDI to Applications, then reopen it"
+)
+
+var (
+	warningNow atomic.Value // the warning on show, for the window (a click on it opens the fix)
+	sendDirect atomic.Bool  // the menu's "Send keys directly to Roblox": the other way of delivering keys
+	robloxPID  atomic.Int32
+)
+
 // blocked says what, if anything, is stopping macOS from passing our key presses on.
 func blocked() string {
+	if axIsProcessTrusted() {
+		return ""
+	}
 	if path, err := os.Executable(); err == nil && strings.Contains(path, "/AppTranslocation/") {
 		// an unsigned download opened in place runs from a hidden temporary copy, and the
 		// Accessibility permission does not stick to that copy
-		return "Quit, move VibeMIDI to Applications, reopen"
+		return warnMove
 	}
-	if !axIsProcessTrusted() {
-		return "Keys blocked: allow VibeMIDI in Accessibility"
-	}
-	return ""
+	return warnAllow
 }
 
 func send(events []KeyEvent) {
@@ -191,7 +205,11 @@ func send(events []KeyEvent) {
 			continue
 		}
 		cgEventSetFlags(event, heldFlags)
-		cgEventPost(0, event) // 0: the HID tap, as if typed on the keyboard
+		if pid := robloxPID.Load(); sendDirect.Load() && pid > 0 {
+			cgEventPostToPid(pid, event) // straight to Roblox, past the system's keyboard handling
+		} else {
+			cgEventPost(0, event) // 0: the HID tap, as if typed on the keyboard
+		}
 		cfRelease(event)
 	}
 }
@@ -203,6 +221,7 @@ var (
 	selFrontmostApplication = objc.RegisterName("frontmostApplication")
 	selBundleIdentifier     = objc.RegisterName("bundleIdentifier")
 	selLocalizedName        = objc.RegisterName("localizedName")
+	selProcessIdentifier    = objc.RegisterName("processIdentifier")
 	selUTF8String           = objc.RegisterName("UTF8String")
 )
 
@@ -227,8 +246,12 @@ func robloxInFront() bool {
 	if app == 0 {
 		return false
 	}
-	return strings.Contains(strings.ToLower(goString(app.Send(selBundleIdentifier))), "roblox") ||
+	front := strings.Contains(strings.ToLower(goString(app.Send(selBundleIdentifier))), "roblox") ||
 		strings.HasPrefix(strings.ToLower(goString(app.Send(selLocalizedName))), "roblox")
+	if front {
+		robloxPID.Store(objc.Send[int32](app, selProcessIdentifier))
+	}
+	return front
 }
 
 // ---- MIDI ----
@@ -341,6 +364,7 @@ func runEngine(shared *Shared, quit <-chan struct{}, done chan<- struct{}) {
 	translator := NewTranslator()
 	inFront := robloxInFront()
 	warning := blocked()
+	warningNow.Store(warning)
 	shared.Update(func(v *View) { v.Devices, v.InFront, v.Warning = devices, inFront, warning })
 	ticks := 0
 	ticker := time.NewTicker(5 * time.Millisecond)
@@ -420,6 +444,7 @@ func runEngine(shared *Shared, quit <-chan struct{}, done chan<- struct{}) {
 			if ticks%200 == 0 { // every second: has the permission been given (or taken away)?
 				if latest := blocked(); latest != warning {
 					warning = latest
+					warningNow.Store(latest)
 					shared.Update(func(v *View) { v.Warning = latest })
 				}
 			}

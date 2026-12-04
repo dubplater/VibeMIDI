@@ -62,6 +62,29 @@ func frame() {
 	cgImageRelease(image)
 }
 
+const (
+	accessibilitySettings = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
+	directKey             = "SendDirect"
+)
+
+func openURL(address string) {
+	url := objc.ID(objc.GetClass("NSURL")).Send(sel("URLWithString:"), nsString(address))
+	if url != 0 {
+		objc.ID(objc.GetClass("NSWorkspace")).Send(sel("sharedWorkspace")).Send(sel("openURL:"), url)
+	}
+}
+
+// fix opens the place where the warning on show gets sorted out.
+func fix() {
+	switch warning, _ := warningNow.Load().(string); warning {
+	case warnAllow:
+		askForAccessibility() // adds VibeMIDI to the list, so there is a switch to turn on
+		openURL(accessibilitySettings)
+	case warnMove:
+		openURL("file:///Applications/")
+	}
+}
+
 // runWindow shows the window and runs the app. It does not return: when the window is closed
 // (or the app is quit) macOS calls onQuit and ends the process.
 func runWindow(shared *Shared, onQuit func()) {
@@ -78,6 +101,20 @@ func runWindow(shared *Shared, onQuit func()) {
 		{Cmd: sel("tick:"), Fn: func(self objc.ID, _ objc.SEL, timer objc.ID) { frame() }},
 		{Cmd: sel("applicationShouldTerminateAfterLastWindowClosed:"), Fn: func(self objc.ID, _ objc.SEL, sender objc.ID) bool { return true }},
 		{Cmd: sel("applicationWillTerminate:"), Fn: func(self objc.ID, _ objc.SEL, notification objc.ID) { onQuit() }},
+		{Cmd: sel("openSettings:"), Fn: func(self objc.ID, _ objc.SEL, sender objc.ID) {
+			askForAccessibility()
+			openURL(accessibilitySettings)
+		}},
+		{Cmd: sel("toggleDirect:"), Fn: func(self objc.ID, _ objc.SEL, sender objc.ID) {
+			on := !sendDirect.Load()
+			sendDirect.Store(on)
+			state := 0
+			if on {
+				state = 1
+			}
+			sender.Send(sel("setState:"), state)
+			objc.ID(objc.GetClass("NSUserDefaults")).Send(sel("standardUserDefaults")).Send(sel("setBool:forKey:"), on, nsString(directKey))
+		}},
 	})
 	if err != nil {
 		panic(err)
@@ -90,9 +127,24 @@ func runWindow(shared *Shared, onQuit func()) {
 	appItem := objc.ID(objc.GetClass("NSMenuItem")).Send(sel("new"))
 	menuBar.Send(sel("addItem:"), appItem)
 	appMenu := objc.ID(objc.GetClass("NSMenu")).Send(sel("new"))
-	quitItem := objc.ID(objc.GetClass("NSMenuItem")).Send(sel("alloc")).Send(sel("initWithTitle:action:keyEquivalent:"),
-		nsString("Quit VibeMIDI"), sel("terminate:"), nsString("q"))
-	appMenu.Send(sel("addItem:"), quitItem)
+	item := func(title string, action objc.SEL, key string, target objc.ID) objc.ID {
+		it := objc.ID(objc.GetClass("NSMenuItem")).Send(sel("alloc")).Send(sel("initWithTitle:action:keyEquivalent:"),
+			nsString(title), action, nsString(key))
+		if target != 0 {
+			it.Send(sel("setTarget:"), target)
+		}
+		appMenu.Send(sel("addItem:"), it)
+		return it
+	}
+	item("Open Accessibility Settings", sel("openSettings:"), "", delegate)
+	// the other way of delivering keys, for a Mac where the usual one doesn't reach Roblox
+	direct := item("Send Keys Directly to Roblox", sel("toggleDirect:"), "", delegate)
+	if objc.Send[bool](objc.ID(objc.GetClass("NSUserDefaults")).Send(sel("standardUserDefaults")), sel("boolForKey:"), nsString(directKey)) {
+		sendDirect.Store(true)
+		direct.Send(sel("setState:"), 1)
+	}
+	appMenu.Send(sel("addItem:"), objc.ID(objc.GetClass("NSMenuItem")).Send(sel("separatorItem")))
+	item("Quit VibeMIDI", sel("terminate:"), "q", 0)
 	appItem.Send(sel("setSubmenu:"), appMenu)
 	app.Send(sel("setMainMenu:"), menuBar)
 
@@ -103,7 +155,16 @@ func runWindow(shared *Shared, onQuit func()) {
 	win.Send(sel("setReleasedWhenClosed:"), false)
 	win.Send(sel("center"))
 
-	content := win.Send(sel("contentView"))
+	// the window's content is a view of our own, so a click on it can open the fix for a warning
+	viewClass, err := objc.RegisterClass("VibeMIDIView", objc.GetClass("NSView"), nil, nil, []objc.MethodDef{
+		{Cmd: sel("mouseDown:"), Fn: func(self objc.ID, _ objc.SEL, event objc.ID) { fix() }},
+		{Cmd: sel("acceptsFirstMouse:"), Fn: func(self objc.ID, _ objc.SEL, event objc.ID) bool { return true }},
+	})
+	if err != nil {
+		panic(err)
+	}
+	content := objc.ID(viewClass).Send(sel("alloc")).Send(sel("initWithFrame:"), nsRect{0, 0, winW, winH})
+	win.Send(sel("setContentView:"), content)
 	content.Send(sel("setWantsLayer:"), true)
 	window.layer = content.Send(sel("layer"))
 	frame()
