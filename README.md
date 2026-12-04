@@ -10,10 +10,21 @@ VibeMIDI listens to your MIDI keyboard and presses the matching computer keys fo
 
 ## Use it
 
+**Windows**
+
 1. Download [VibeMIDI.exe](https://github.com/dubplater/VibeMIDI/raw/main/VibeMIDI.exe).
 2. Plug in your MIDI keyboard and switch it on.
 3. Run `VibeMIDI.exe`. Its window shows your keyboard's name.
 4. Open Vibe Studio, sit down at any instrument, and play.
+
+**macOS** (new: a first build, for macOS 11 or later, Apple silicon and Intel)
+
+1. Download [VibeMIDI-mac.zip](https://github.com/dubplater/VibeMIDI/raw/main/VibeMIDI-mac.zip) and unzip it.
+2. Open `VibeMIDI.app`. The app is not signed, so macOS blocks it the first time: open **System Settings > Privacy & Security** and choose **Open Anyway**.
+3. macOS asks to let VibeMIDI control your computer. Switch VibeMIDI on under **Privacy & Security > Accessibility**. Without this, macOS drops the key presses.
+4. Plug in your MIDI keyboard, open Vibe Studio, sit down at any instrument, and play.
+
+The Mac version is brand new. If something doesn't work, tell us in the Discord.
 
 ## What goes through
 
@@ -26,7 +37,7 @@ VibeMIDI listens to your MIDI keyboard and presses the matching computer keys fo
 
 - Keys are only sent while the Roblox window is in front.
 - Only play while you are sitting at an instrument. If the chat box is open, your notes get typed into it.
-- Windows only. Nothing to install; close the window to stop.
+- Windows and macOS. Nothing to install; close the window to stop.
 - The app is not signed, so Windows may show "Windows protected your PC" the first time. Choose **More info**, then **Run anyway**.
 - "another program is using it" next to your keyboard means a DAW or another app has it open.
 
@@ -37,10 +48,11 @@ Needs [Go](https://go.dev/dl/) 1.21 or newer. No other dependencies.
 ```
 go test ./...
 GOOS=windows GOARCH=amd64 go build -trimpath -ldflags "-s -w -H windowsgui" -o VibeMIDI.exe .
+CGO_ENABLED=0 GOOS=darwin GOARCH=arm64 go build -trimpath -ldflags "-s -w" -o VibeMIDI .   # or GOARCH=amd64
 ```
 
 `rsrc_windows_amd64.syso` holds the icon; `python mkres.py` rebuilds it from `VibeMIDI.ico`. `python gen_assets.py` rebuilds the baked font (Poppins, SIL Open Font License) and icon in `assets/`.
 
 ## How it works
 
-`mapping.go` turns MIDI messages into key presses, `main_windows.go` reads MIDI devices and sends the keys, and `ui.go` draws the window (`window_windows.go` puts it on screen). Notes, velocity and sustain use the [MidiToQwerty](https://github.com/ArijanJ/miditoqwerty) layout. The wheels use plain keys that Vibe Studio reads: `]` `[` `\` for pitch bend and `=` `-` `;` for modulation. The details are at the top of `mapping.go`.
+`mapping.go` turns MIDI messages into key presses, `main_windows.go` reads MIDI devices and sends the keys, and `ui.go` draws the window (`window_windows.go` puts it on screen). On macOS, `main_darwin.go` and `window_darwin.go` do the same jobs with CoreMIDI, Quartz events and AppKit, called through [purego](https://github.com/ebitengine/purego) so no C compiler is needed. Notes, velocity and sustain use the [MidiToQwerty](https://github.com/ArijanJ/miditoqwerty) layout. The wheels use plain keys that Vibe Studio reads: `]` `[` `\` for pitch bend and `=` `-` `;` for modulation. The details are at the top of `mapping.go`.
