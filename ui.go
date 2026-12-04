@@ -245,6 +245,7 @@ type View struct {
 	LastKeys          string
 	Notes             int
 	Bars              []Bar
+	Warning           string // shown in place of the Roblox status: something is stopping the key presses
 }
 
 // Shared is the view plus the lock both sides take: the MIDI side writes, the window reads.
@@ -447,7 +448,9 @@ func Render(c *Canvas, v *View, now float64) {
 
 	// status pills, right to left
 	x := float64(winW - 28)
-	if v.InFront {
+	if v.Warning != "" {
+		x = c.pill(x, 26, colAmber, v.Warning, true)
+	} else if v.InFront {
 		x = c.pill(x, 26, colPink, "Sending to Roblox", true)
 	} else {
 		x = c.pill(x, 26, colGrey, "Click the Roblox window to play", true)

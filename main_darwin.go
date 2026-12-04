@@ -3,6 +3,7 @@
 package main
 
 import (
+	"os"
 	"runtime"
 	"strings"
 	"time"
@@ -29,6 +30,7 @@ var (
 	cfDictionaryCreate        func(alloc uintptr, keys *uintptr, values *uintptr, count int, keyCallbacks uintptr, valueCallbacks uintptr) uintptr
 	cfRelease                 func(object uintptr)
 
+	cgEventSourceCreate        func(state int32) uintptr
 	cgEventCreateKeyboardEvent func(source uintptr, key uint16, down bool) uintptr
 	cgEventSetFlags            func(event uintptr, flags uint64)
 	cgEventPost                func(tap uint32, event uintptr)
@@ -92,6 +94,7 @@ func init() {
 	purego.RegisterLibFunc(&cfDictionaryCreate, coreFoundation, "CFDictionaryCreate")
 	purego.RegisterLibFunc(&cfRelease, coreFoundation, "CFRelease")
 
+	purego.RegisterLibFunc(&cgEventSourceCreate, coreGraphics, "CGEventSourceCreate")
 	purego.RegisterLibFunc(&cgEventCreateKeyboardEvent, coreGraphics, "CGEventCreateKeyboardEvent")
 	purego.RegisterLibFunc(&cgEventSetFlags, coreGraphics, "CGEventSetFlags")
 	purego.RegisterLibFunc(&cgEventPost, coreGraphics, "CGEventPost")
@@ -140,7 +143,21 @@ const (
 	flagAlt   = 0x80000
 )
 
-var heldFlags uint64 // the modifiers we are holding down right now
+var heldFlags uint64  // the modifiers we are holding down right now
+var keySource uintptr // made on first use: an event source in the hardware keyboard's own state
+
+// blocked says what, if anything, is stopping macOS from passing our key presses on.
+func blocked() string {
+	if path, err := os.Executable(); err == nil && strings.Contains(path, "/AppTranslocation/") {
+		// an unsigned download opened in place runs from a hidden temporary copy, and the
+		// Accessibility permission does not stick to that copy
+		return "Quit, move VibeMIDI to Applications, reopen"
+	}
+	if !axIsProcessTrusted() {
+		return "Keys blocked: allow VibeMIDI in Accessibility"
+	}
+	return ""
+}
 
 func send(events []KeyEvent) {
 	for _, e := range events {
@@ -166,7 +183,10 @@ func send(events []KeyEvent) {
 		} else {
 			heldFlags |= flag
 		}
-		event := cgEventCreateKeyboardEvent(0, code, !e.Up)
+		if keySource == 0 {
+			keySource = cgEventSourceCreate(1) // kCGEventSourceStateHIDSystemState
+		}
+		event := cgEventCreateKeyboardEvent(keySource, code, !e.Up)
 		if event == 0 {
 			continue
 		}
@@ -320,7 +340,8 @@ func runEngine(shared *Shared, quit <-chan struct{}, done chan<- struct{}) {
 	devices := connect(current)
 	translator := NewTranslator()
 	inFront := robloxInFront()
-	shared.Update(func(v *View) { v.Devices, v.InFront = devices, inFront })
+	warning := blocked()
+	shared.Update(func(v *View) { v.Devices, v.InFront, v.Warning = devices, inFront, warning })
 	ticks := 0
 	ticker := time.NewTicker(5 * time.Millisecond)
 	defer ticker.Stop()
@@ -394,6 +415,12 @@ func runEngine(shared *Shared, quit <-chan struct{}, done chan<- struct{}) {
 				if front != inFront {
 					inFront = front
 					shared.Update(func(v *View) { v.InFront = front })
+				}
+			}
+			if ticks%200 == 0 { // every second: has the permission been given (or taken away)?
+				if latest := blocked(); latest != warning {
+					warning = latest
+					shared.Update(func(v *View) { v.Warning = latest })
 				}
 			}
 			if ticks%400 == 0 { // every 2 s: keyboards plugged in or pulled out
