@@ -6,6 +6,7 @@ import (
 	"os"
 	"runtime"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 	"unsafe"
@@ -36,6 +37,8 @@ var (
 	cgEventSetFlags            func(event uintptr, flags uint64)
 	cgEventPost                func(tap uint32, event uintptr)
 	cgEventPostToPid           func(pid int32, event uintptr)
+	cgPreflightPostEventAccess func() bool
+	cgRequestPostEventAccess   func() bool
 
 	axIsProcessTrustedWithOptions func(options uintptr) bool
 	axIsProcessTrusted            func() bool
@@ -101,6 +104,8 @@ func init() {
 	purego.RegisterLibFunc(&cgEventSetFlags, coreGraphics, "CGEventSetFlags")
 	purego.RegisterLibFunc(&cgEventPost, coreGraphics, "CGEventPost")
 	purego.RegisterLibFunc(&cgEventPostToPid, coreGraphics, "CGEventPostToPid")
+	purego.RegisterLibFunc(&cgPreflightPostEventAccess, coreGraphics, "CGPreflightPostEventAccess")
+	purego.RegisterLibFunc(&cgRequestPostEventAccess, coreGraphics, "CGRequestPostEventAccess")
 	registerDrawing(coreGraphics)
 
 	purego.RegisterLibFunc(&axIsProcessTrustedWithOptions, applicationServices, "AXIsProcessTrustedWithOptions")
@@ -114,6 +119,7 @@ func init() {
 // first time. Until it is allowed (System Settings > Privacy & Security > Accessibility), macOS
 // quietly drops every key press an app sends.
 func askForAccessibility() bool {
+	cgRequestPostEventAccess() // the permission to post key presses, asked for by name
 	key := global(applicationServices, "kAXTrustedCheckOptionPrompt")
 	yes := global(coreFoundation, "kCFBooleanTrue")
 	if key == 0 || yes == 0 {
@@ -148,6 +154,7 @@ const (
 
 var heldFlags uint64  // the modifiers we are holding down right now
 var keySource uintptr // made on first use: an event source in the hardware keyboard's own state
+var keySourceOnce sync.Once
 
 const (
 	warnAllow = "Keys blocked: click here to allow VibeMIDI"
@@ -161,8 +168,12 @@ var (
 )
 
 // blocked says what, if anything, is stopping macOS from passing our key presses on.
+// allowed asks macOS both questions: may we control the computer, and may we post key presses.
+// The first can say yes while the second still says no, and then every key is quietly dropped.
+func allowed() bool { return axIsProcessTrusted() && cgPreflightPostEventAccess() }
+
 func blocked() string {
-	if axIsProcessTrusted() {
+	if allowed() {
 		return ""
 	}
 	if path, err := os.Executable(); err == nil && strings.Contains(path, "/AppTranslocation/") {
@@ -197,20 +208,44 @@ func send(events []KeyEvent) {
 		} else {
 			heldFlags |= flag
 		}
-		if keySource == 0 {
-			keySource = cgEventSourceCreate(1) // kCGEventSourceStateHIDSystemState
+		var pid int32
+		if sendDirect.Load() {
+			pid = robloxPID.Load()
 		}
-		event := cgEventCreateKeyboardEvent(keySource, code, !e.Up)
-		if event == 0 {
+		postKey(code, !e.Up, heldFlags, pid)
+	}
+}
+
+// postKey presses or lets go of one key: straight to the app with that pid, or (pid 0) into the
+// system as if typed on the keyboard.
+func postKey(code uint16, down bool, flags uint64, pid int32) {
+	keySourceOnce.Do(func() { keySource = cgEventSourceCreate(1) }) // kCGEventSourceStateHIDSystemState
+	event := cgEventCreateKeyboardEvent(keySource, code, down)
+	if event == 0 {
+		return
+	}
+	cgEventSetFlags(event, flags)
+	if pid > 0 {
+		cgEventPostToPid(pid, event)
+	} else {
+		cgEventPost(0, event) // 0: the HID tap
+	}
+	cfRelease(event)
+}
+
+// typeTest waits four seconds, then types "vibemidi works" into whatever app is in front: a way
+// to see whether macOS lets our key presses through at all, without Roblox in the picture.
+func typeTest() {
+	time.Sleep(4 * time.Second)
+	for _, letter := range []byte("vibemidi works") {
+		code, ok := macKeys[letter]
+		if !ok {
 			continue
 		}
-		cgEventSetFlags(event, heldFlags)
-		if pid := robloxPID.Load(); sendDirect.Load() && pid > 0 {
-			cgEventPostToPid(pid, event) // straight to Roblox, past the system's keyboard handling
-		} else {
-			cgEventPost(0, event) // 0: the HID tap, as if typed on the keyboard
-		}
-		cfRelease(event)
+		postKey(code, true, 0, 0)
+		time.Sleep(30 * time.Millisecond)
+		postKey(code, false, 0, 0)
+		time.Sleep(30 * time.Millisecond)
 	}
 }
 

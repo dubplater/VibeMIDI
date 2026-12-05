@@ -78,8 +78,7 @@ func openURL(address string) {
 func fix() {
 	switch warning, _ := warningNow.Load().(string); warning {
 	case warnAllow:
-		askForAccessibility() // adds VibeMIDI to the list, so there is a switch to turn on
-		openURL(accessibilitySettings)
+		openURL(accessibilitySettings) // VibeMIDI is already in the list: it asked when it opened
 	case warnMove:
 		openURL("file:///Applications/")
 	}
@@ -102,9 +101,9 @@ func runWindow(shared *Shared, onQuit func()) {
 		{Cmd: sel("applicationShouldTerminateAfterLastWindowClosed:"), Fn: func(self objc.ID, _ objc.SEL, sender objc.ID) bool { return true }},
 		{Cmd: sel("applicationWillTerminate:"), Fn: func(self objc.ID, _ objc.SEL, notification objc.ID) { onQuit() }},
 		{Cmd: sel("openSettings:"), Fn: func(self objc.ID, _ objc.SEL, sender objc.ID) {
-			askForAccessibility()
 			openURL(accessibilitySettings)
 		}},
+		{Cmd: sel("typeTest:"), Fn: func(self objc.ID, _ objc.SEL, sender objc.ID) { go typeTest() }},
 		{Cmd: sel("toggleDirect:"), Fn: func(self objc.ID, _ objc.SEL, sender objc.ID) {
 			on := !sendDirect.Load()
 			sendDirect.Store(on)
@@ -137,6 +136,7 @@ func runWindow(shared *Shared, onQuit func()) {
 		return it
 	}
 	item("Open Accessibility Settings", sel("openSettings:"), "", delegate)
+	item("Type a Test in 4 Seconds", sel("typeTest:"), "", delegate)
 	// the other way of delivering keys, for a Mac where the usual one doesn't reach Roblox
 	direct := item("Send Keys Directly to Roblox", sel("toggleDirect:"), "", delegate)
 	if objc.Send[bool](objc.ID(objc.GetClass("NSUserDefaults")).Send(sel("standardUserDefaults")), sel("boolForKey:"), nsString(directKey)) {

@@ -26,6 +26,8 @@ VibeMIDI listens to your MIDI keyboard and presses the matching computer keys fo
 
 If the window says **Sending to Roblox** but no notes play, open the **VibeMIDI** menu at the top of the screen and tick **Send Keys Directly to Roblox**. It is remembered for next time.
 
+Still nothing? Open TextEdit, choose **Type a Test in 4 Seconds** from the **VibeMIDI** menu and click into the TextEdit page. If `vibemidi works` is not typed, macOS is blocking the keys: in **System Settings > Privacy & Security > Accessibility**, select VibeMIDI, remove it with the minus button, then reopen VibeMIDI and allow it again. Do the same after downloading a newer VibeMIDI.
+
 The Mac version is brand new. If something doesn't work, tell us in the Discord.
 
 ## What goes through
